@@ -1,6 +1,6 @@
 @echo off
 setlocal enabledelayedexpansion
-title Otimizador de Sistema v5 (limpeza ampla + otimizacoes estilo WinUtil)
+title Otimizador de Sistema v6 (limpeza + otimizacoes + debloat)
 color 0E
 
 :: Arquivo de log (Area de Trabalho)
@@ -21,13 +21,13 @@ echo Otimizacao iniciada em %DATE% %TIME%             >> "%LOG%"
 echo ================================================= >> "%LOG%"
 
 echo ===================================================
-echo   OTIMIZACAO v5 - Limpeza ampla + tweaks (sem DISM)
+echo   OTIMIZACAO v6 - Limpeza + Otimizacoes + Debloat
 echo   Lixeira e Prefetch mantidos. Log: %LOG%
 echo ===================================================
 echo.
 echo   [1] Somente LIMPEZA  - temporarios e caches
 echo   [2] LIMPEZA + OTIMIZACOES  - tudo, recomendado
-echo   [3] Somente OTIMIZACOES  - telemetria, GameDVR, sugestoes...
+echo   [3] Somente OTIMIZACOES  - telemetria, GameDVR, servicos...
 echo.
 choice /c 123 /n /m "Escolha uma opcao [1/2/3]: "
 set "OPT=%errorlevel%"
@@ -84,7 +84,6 @@ call :report "4 Miniaturas"
 
 :: ===================================================================
 :: [5/11] Cache de navegadores (Chrome, Edge, Firefox) + INetCache
-::        Agora inclui Code Cache e GPUCache (estilo WinUtil).
 ::        Feche os navegadores antes; arquivos em uso sao pulados.
 :: ===================================================================
 echo [5/11] Limpando cache de navegadores (feche-os antes)...
@@ -168,7 +167,7 @@ goto RESULT
 
 :: ===================================================================
 :: OTIMIZACOES (inspiradas no WinUtil do Chris Titus)
-:: Todas reversiveis; ponto de restauracao criado antes.
+:: Ponto de restauracao criado antes de tudo.
 :: Obs.: tweaks de usuario (HKCU) valem para o usuario que elevou.
 :: ===================================================================
 :TWEAKS
@@ -178,89 +177,267 @@ echo. >> "%LOG%"
 echo ===== OTIMIZACOES ===== >> "%LOG%"
 
 :: -------------------------------------------------------------------
-:: [T1/8] Ponto de restauracao (seguranca antes de mexer no sistema)
+:: [T1] Ponto de restauracao (seguranca antes de mexer no sistema)
 :: -------------------------------------------------------------------
-echo [T1/8] Criando ponto de restauracao do sistema...
+echo [T1] Criando ponto de restauracao do sistema...
 reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" /v SystemRestorePointCreationFrequency /t REG_DWORD /d 0 /f >nul 2>&1
-powershell -NoProfile -Command "Enable-ComputerRestore -Drive 'C:\'; Checkpoint-Computer -Description 'Otimiza AE v5' -RestorePointType 'MODIFY_SETTINGS'" >nul 2>&1
+powershell -NoProfile -Command "Enable-ComputerRestore -Drive 'C:\'; Checkpoint-Computer -Description 'Otimiza AE v6' -RestorePointType 'MODIFY_SETTINGS'" >nul 2>&1
 echo [T1] Ponto de restauracao solicitado >> "%LOG%"
 
 :: -------------------------------------------------------------------
-:: [T2/8] Telemetria: servicos DiagTrack/dmwappushservice + tarefas
-::        agendadas de coleta de dados + politica AllowTelemetry
+:: [T2] Telemetria: servicos + tarefas agendadas + politica
 :: -------------------------------------------------------------------
-echo [T2/8] Desativando telemetria (servicos, tarefas e politica)...
+echo [T2] Desativando telemetria (servicos, tarefas e politica)...
 sc stop DiagTrack >nul 2>&1
 sc config DiagTrack start= disabled >nul 2>&1
 sc stop dmwappushservice >nul 2>&1
 sc config dmwappushservice start= disabled >nul 2>&1
 reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection" /v AllowTelemetry /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection" /v AllowTelemetry /t REG_DWORD /d 0 /f >nul 2>&1
-schtasks /Change /TN "Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser" /Disable >nul 2>&1
-schtasks /Change /TN "Microsoft\Windows\Application Experience\ProgramDataUpdater" /Disable >nul 2>&1
-schtasks /Change /TN "Microsoft\Windows\Autochk\Proxy" /Disable >nul 2>&1
-schtasks /Change /TN "Microsoft\Windows\Customer Experience Improvement Program\Consolidator" /Disable >nul 2>&1
-schtasks /Change /TN "Microsoft\Windows\Customer Experience Improvement Program\UsbCeip" /Disable >nul 2>&1
-schtasks /Change /TN "Microsoft\Windows\DiskDiagnostic\Microsoft-Windows-DiskDiagnosticDataCollector" /Disable >nul 2>&1
-schtasks /Change /TN "Microsoft\Windows\Feedback\Siuf\DmClient" /Disable >nul 2>&1
-schtasks /Change /TN "Microsoft\Windows\Feedback\Siuf\DmClientOnScenarioDownload" /Disable >nul 2>&1
+for %%t in (
+    "Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser"
+    "Microsoft\Windows\Application Experience\ProgramDataUpdater"
+    "Microsoft\Windows\Application Experience\StartupAppTask"
+    "Microsoft\Windows\Autochk\Proxy"
+    "Microsoft\Windows\Customer Experience Improvement Program\Consolidator"
+    "Microsoft\Windows\Customer Experience Improvement Program\UsbCeip"
+    "Microsoft\Windows\DiskDiagnostic\Microsoft-Windows-DiskDiagnosticDataCollector"
+    "Microsoft\Windows\Feedback\Siuf\DmClient"
+    "Microsoft\Windows\Feedback\Siuf\DmClientOnScenarioDownload"
+    "Microsoft\Windows\Windows Error Reporting\QueueReporting"
+    "Microsoft\Windows\Maps\MapsUpdateTask"
+    "Microsoft\Windows\Maps\MapsToastTask"
+) do schtasks /Change /TN %%t /Disable >nul 2>&1
 echo [T2] Telemetria desativada >> "%LOG%"
 
 :: -------------------------------------------------------------------
-:: [T3/8] ID de publicidade (anuncios personalizados)
+:: [T3] ID de publicidade (anuncios personalizados)
 :: -------------------------------------------------------------------
-echo [T3/8] Desativando ID de publicidade...
+echo [T3] Desativando ID de publicidade...
 reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\AdvertisingInfo" /v Enabled /t REG_DWORD /d 0 /f >nul 2>&1
 echo [T3] ID de publicidade desativado >> "%LOG%"
 
 :: -------------------------------------------------------------------
-:: [T4/8] Sugestoes, dicas e apps patrocinados do Windows
-::        (ContentDeliveryManager - "Consumer Features" do WinUtil)
+:: [T4] Sugestoes, dicas e apps patrocinados do Windows
 :: -------------------------------------------------------------------
-echo [T4/8] Desativando sugestoes e apps patrocinados...
-reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v ContentDeliveryAllowed /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v OemPreInstalledAppsEnabled /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v PreInstalledAppsEnabled /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v SilentInstalledAppsEnabled /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v SubscribedContent-338387Enabled /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v SubscribedContent-338388Enabled /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v SubscribedContent-338389Enabled /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v SubscribedContent-353698Enabled /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v SystemPaneSuggestionsEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+echo [T4] Desativando sugestoes e apps patrocinados...
+for %%v in (
+    ContentDeliveryAllowed OemPreInstalledAppsEnabled PreInstalledAppsEnabled
+    SilentInstalledAppsEnabled SystemPaneSuggestionsEnabled SoftLandingEnabled
+    RotatingLockScreenOverlayEnabled SubscribedContent-310093Enabled
+    SubscribedContent-338387Enabled SubscribedContent-338388Enabled
+    SubscribedContent-338389Enabled SubscribedContent-338393Enabled
+    SubscribedContent-353694Enabled SubscribedContent-353696Enabled
+    SubscribedContent-353698Enabled
+) do reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v %%v /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent" /v DisableWindowsConsumerFeatures /t REG_DWORD /d 1 /f >nul 2>&1
 echo [T4] Sugestoes/apps patrocinados desativados >> "%LOG%"
 
 :: -------------------------------------------------------------------
-:: [T5/8] Historico de Atividades (Timeline - envio para a Microsoft)
+:: [T5] Historico de Atividades (Timeline - envio para a Microsoft)
 :: -------------------------------------------------------------------
-echo [T5/8] Desativando Historico de Atividades...
+echo [T5] Desativando Historico de Atividades...
 reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v PublishUserActivities /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v UploadUserActivities /t REG_DWORD /d 0 /f >nul 2>&1
 echo [T5] Historico de Atividades desativado >> "%LOG%"
 
 :: -------------------------------------------------------------------
-:: [T6/8] GameDVR / Game Bar em segundo plano (melhora FPS em jogos)
+:: [T6] GameDVR / gravacao em segundo plano (melhora FPS em jogos)
 :: -------------------------------------------------------------------
-echo [T6/8] Desativando GameDVR (gravacao em segundo plano)...
+echo [T6] Desativando GameDVR (gravacao em segundo plano)...
 reg add "HKCU\System\GameConfigStore" /v GameDVR_Enabled /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKCU\System\GameConfigStore" /v GameDVR_FSEBehaviorMode /t REG_DWORD /d 2 /f >nul 2>&1
 reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR" /v AppCaptureEnabled /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\GameDVR" /v AllowGameDVR /t REG_DWORD /d 0 /f >nul 2>&1
 echo [T6] GameDVR desativado >> "%LOG%"
 
 :: -------------------------------------------------------------------
-:: [T7/8] Bing/sugestoes web na busca do Menu Iniciar
+:: [T7] Bing/Cortana/sugestoes web na busca do Menu Iniciar
 :: -------------------------------------------------------------------
-echo [T7/8] Desativando Bing na busca do Menu Iniciar...
+echo [T7] Desativando Bing e Cortana na busca...
 reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Search" /v BingSearchEnabled /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Search" /v CortanaConsent /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKCU\SOFTWARE\Policies\Microsoft\Windows\Explorer" /v DisableSearchBoxSuggestions /t REG_DWORD /d 1 /f >nul 2>&1
-echo [T7] Bing na busca desativado >> "%LOG%"
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search" /v AllowCortana /t REG_DWORD /d 0 /f >nul 2>&1
+echo [T7] Bing/Cortana desativados >> "%LOG%"
 
 :: -------------------------------------------------------------------
-:: [T8/8] "Finalizar tarefa" no clique direito da barra (Win11)
+:: [T8] Copilot e Recall (analise de conteudo por IA)
 :: -------------------------------------------------------------------
-echo [T8/8] Ativando "Finalizar tarefa" no clique direito da barra...
+echo [T8] Desativando Copilot e Recall...
+reg add "HKCU\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot" /v TurnOffWindowsCopilot /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot" /v TurnOffWindowsCopilot /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v ShowCopilotButton /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI" /v DisableAIDataAnalysis /t REG_DWORD /d 1 /f >nul 2>&1
+echo [T8] Copilot/Recall desativados >> "%LOG%"
+
+:: -------------------------------------------------------------------
+:: [T9] Widgets, Noticias e Interesses, botao de Chat da barra
+:: -------------------------------------------------------------------
+echo [T9] Desativando Widgets, Noticias e botao de Chat...
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Dsh" /v AllowNewsAndInterests /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds" /v EnableFeeds /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v TaskbarDa /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v TaskbarMn /t REG_DWORD /d 0 /f >nul 2>&1
+echo [T9] Widgets/Noticias/Chat desativados >> "%LOG%"
+
+:: -------------------------------------------------------------------
+:: [T10] Apps em segundo plano (economiza RAM e CPU)
+:: -------------------------------------------------------------------
+echo [T10] Desativando apps em segundo plano...
+reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications" /v GlobalUserDisabled /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy" /v LetAppsRunInBackground /t REG_DWORD /d 2 /f >nul 2>&1
+echo [T10] Apps em segundo plano desativados >> "%LOG%"
+
+:: -------------------------------------------------------------------
+:: [T11] Servico de localizacao
+:: -------------------------------------------------------------------
+echo [T11] Desativando servico de localizacao...
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location" /v Value /t REG_SZ /d Deny /f >nul 2>&1
+reg add "HKLM\SYSTEM\CurrentControlSet\Services\lfsvc\Service\Configuration" /v Status /t REG_DWORD /d 0 /f >nul 2>&1
+sc config lfsvc start= demand >nul 2>&1
+echo [T11] Localizacao desativada >> "%LOG%"
+
+:: -------------------------------------------------------------------
+:: [T12] Wi-Fi Sense e upload P2P do Delivery Optimization
+:: -------------------------------------------------------------------
+echo [T12] Desativando Wi-Fi Sense e upload P2P de updates...
+reg add "HKLM\SOFTWARE\Microsoft\PolicyManager\default\WiFi\AllowWiFiHotSpotReporting" /v value /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Microsoft\PolicyManager\default\WiFi\AllowAutoConnectToWiFiSenseHotspots" /v value /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization" /v DODownloadMode /t REG_DWORD /d 0 /f >nul 2>&1
+echo [T12] Wi-Fi Sense e P2P desativados >> "%LOG%"
+
+:: -------------------------------------------------------------------
+:: [T13] Hibernacao desligada - libera o hiberfil.sys (GBs, ~40%% da RAM)
+::       ATENCAO: desliga tambem a Inicializacao Rapida.
+:: -------------------------------------------------------------------
+echo [T13] Desligando hibernacao (libera hiberfil.sys)...
+powercfg /hibernate off >nul 2>&1
+echo [T13] Hibernacao desligada >> "%LOG%"
+
+:: -------------------------------------------------------------------
+:: [T14] Plano de energia Desempenho Maximo (Ultimate Performance)
+::       Guarda o GUID no registro para nao duplicar o plano a cada uso.
+:: -------------------------------------------------------------------
+echo [T14] Ativando plano de energia de desempenho maximo...
+set "UPGUID="
+for /f "tokens=3" %%g in ('reg query "HKLM\SOFTWARE\OtimizaAE" /v UltimatePlan 2^>nul ^| find "UltimatePlan"') do set "UPGUID=%%g"
+if not defined UPGUID (
+    for /f "delims=" %%g in ('powershell -NoProfile -Command "$o = powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 2>$null; [regex]::Match(($o -join ' '), '[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}').Value"') do set "UPGUID=%%g"
+    if defined UPGUID reg add "HKLM\SOFTWARE\OtimizaAE" /v UltimatePlan /t REG_SZ /d "!UPGUID!" /f >nul 2>&1
+)
+if defined UPGUID (
+    powercfg /setactive !UPGUID! >nul 2>&1
+) else (
+    powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c >nul 2>&1
+)
+echo [T14] Plano de energia ajustado >> "%LOG%"
+
+:: -------------------------------------------------------------------
+:: [T15] Servicos desnecessarios para Manual (iniciam so quando usados)
+::       Nenhum e "disabled": se algo precisar, o Windows liga sozinho.
+:: -------------------------------------------------------------------
+echo [T15] Colocando servicos desnecessarios em Manual...
+for %%s in (
+    Fax RemoteRegistry RetailDemo MapsBroker PhoneSvc WpcMonSvc
+    WMPNetworkSvc SharedAccess RemoteAccess WerSvc PcaSvc
+    XblAuthManager XblGameSave XboxGipSvc XboxNetApiSvc
+    WalletService MessagingService PrintNotify SEMgrSvc
+    ScDeviceEnum SCardSvr SCPolicySvc TabletInputService
+    icssvc lltdsvc CscService diagsvc dmwappushservice
+) do sc config %%s start= demand >nul 2>&1
+echo [T15] Servicos ajustados para Manual >> "%LOG%"
+
+:: -------------------------------------------------------------------
+:: [T16] Ajustes de interface e usabilidade
+:: -------------------------------------------------------------------
+echo [T16] Ajustes de interface (extensoes, ponteiro, boot detalhado)...
 reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings" /v TaskbarEndTask /t REG_DWORD /d 1 /f >nul 2>&1
-echo [T8] Finalizar tarefa ativado >> "%LOG%"
+reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v HideFileExt /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKCU\Control Panel\Mouse" /v MouseSpeed /t REG_SZ /d 0 /f >nul 2>&1
+reg add "HKCU\Control Panel\Mouse" /v MouseThreshold1 /t REG_SZ /d 0 /f >nul 2>&1
+reg add "HKCU\Control Panel\Mouse" /v MouseThreshold2 /t REG_SZ /d 0 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v VerboseStatus /t REG_DWORD /d 1 /f >nul 2>&1
+echo [T16] Interface ajustada >> "%LOG%"
+
+:: ===================================================================
+:: DEBLOAT - remocoes. Confirmacao separada porque um ponto de
+:: restauracao NAO desfaz remocao de aplicativos com seguranca.
+:: ===================================================================
+echo.
+echo ===== DEBLOAT (remocao de apps) =====
+echo.
+echo Vai remover apps da Microsoft: Bing (Noticias/Tempo/Financas),
+echo Xbox App, Skype, Solitaire, Mapas, Clipchamp, Teams, Your Phone,
+echo Groove, Filmes, Office Hub, 3D Viewer, Feedback Hub e afins.
+echo Ficam: Loja, Calculadora, Fotos, Paint, Notepad, Terminal,
+echo Ferramenta de Captura, Xbox Identity Provider e Game Pass.
+echo.
+choice /c SN /n /m "Remover esses apps? [S/N]: "
+if errorlevel 2 (
+    echo Debloat de apps ignorado.
+    echo [T17] Debloat de apps: ignorado pelo usuario >> "%LOG%"
+    goto SKIP_APPS
+)
+echo Removendo apps... isso leva alguns minutos.
+powershell -NoProfile -Command "$apps=@('Microsoft.3DBuilder','Microsoft.549981C3F5F10','Microsoft.BingFinance','Microsoft.BingNews','Microsoft.BingSports','Microsoft.BingWeather','Microsoft.BingSearch','Microsoft.GetHelp','Microsoft.Getstarted','Microsoft.Messaging','Microsoft.Microsoft3DViewer','Microsoft.MicrosoftOfficeHub','Microsoft.MicrosoftSolitaireCollection','Microsoft.MixedReality.Portal','Microsoft.NetworkSpeedTest','Microsoft.News','Microsoft.Office.Lens','Microsoft.Office.Sway','Microsoft.OneConnect','Microsoft.People','Microsoft.Print3D','Microsoft.SkypeApp','Microsoft.Todos','Microsoft.WindowsAlarms','Microsoft.WindowsFeedbackHub','Microsoft.WindowsMaps','Microsoft.WindowsSoundRecorder','Microsoft.XboxApp','Microsoft.XboxGameOverlay','Microsoft.XboxSpeechToTextOverlay','Microsoft.YourPhone','Microsoft.ZuneMusic','Microsoft.ZuneVideo','Microsoft.PowerAutomateDesktop','Microsoft.Windows.DevHome','Microsoft.OutlookForWindows','Microsoft.Copilot','MicrosoftTeams','MSTeams','Clipchamp.Clipchamp','MicrosoftCorporationII.QuickAssist'); foreach($a in $apps){ Get-AppxPackage -Name $a -AllUsers -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue; Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object DisplayName -eq $a | Remove-AppxProvisionedPackage -Online -AllUsers -ErrorAction SilentlyContinue }" >nul 2>&1
+echo [T17] Apps de bloatware removidos >> "%LOG%"
+:SKIP_APPS
+
+:: -------------------------------------------------------------------
+:: [T18] OneDrive
+:: -------------------------------------------------------------------
+echo.
+choice /c SN /n /m "Desinstalar o OneDrive? [S/N]: "
+if errorlevel 2 (
+    echo OneDrive mantido.
+    echo [T18] OneDrive: mantido pelo usuario >> "%LOG%"
+    goto SKIP_ONEDRIVE
+)
+echo Desinstalando OneDrive...
+taskkill /f /im OneDrive.exe >nul 2>&1
+if exist "%SystemRoot%\SysWOW64\OneDriveSetup.exe" "%SystemRoot%\SysWOW64\OneDriveSetup.exe" /uninstall >nul 2>&1
+if exist "%SystemRoot%\System32\OneDriveSetup.exe" "%SystemRoot%\System32\OneDriveSetup.exe" /uninstall >nul 2>&1
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\OneDrive" /v DisableFileSyncNGSC /t REG_DWORD /d 1 /f >nul 2>&1
+echo [T18] OneDrive desinstalado >> "%LOG%"
+:SKIP_ONEDRIVE
+
+:: -------------------------------------------------------------------
+:: [T19] Microsoft Edge
+::       O WebView2 e MANTIDO: varios programas dependem dele.
+::       Pode falhar em algumas versoes do Windows - e esperado.
+:: -------------------------------------------------------------------
+echo.
+echo ATENCAO: remover o Edge pode ser desfeito so reinstalando o navegador,
+echo e updates do Windows podem trazer ele de volta.
+choice /c SN /n /m "Desinstalar o Microsoft Edge? [S/N]: "
+if errorlevel 2 (
+    echo Edge mantido.
+    echo [T19] Edge: mantido pelo usuario >> "%LOG%"
+    goto SKIP_EDGE
+)
+echo Desinstalando Edge...
+taskkill /f /im msedge.exe >nul 2>&1
+set "EDGEOK="
+for /f "delims=" %%e in ('dir /b /s "C:\Program Files (x86)\Microsoft\Edge\Application\*\Installer\setup.exe" 2^>nul') do (
+    "%%e" --uninstall --system-level --verbose-logging --force-uninstall >nul 2>&1
+    set "EDGEOK=1"
+)
+if defined EDGEOK (
+    echo [T19] Edge desinstalado >> "%LOG%"
+) else (
+    echo Instalador do Edge nao encontrado - nada a remover.
+    echo [T19] Edge: instalador nao encontrado >> "%LOG%"
+)
+:SKIP_EDGE
+
+:: -------------------------------------------------------------------
+:: Reinicia o Explorer para aplicar os tweaks de interface
+:: -------------------------------------------------------------------
+echo.
+echo Reiniciando o Explorer para aplicar os ajustes de interface...
+taskkill /f /im explorer.exe >nul 2>&1
+start "" explorer.exe
 
 echo.
 echo Otimizacoes aplicadas. Algumas exigem REINICIAR para valer 100%%.
