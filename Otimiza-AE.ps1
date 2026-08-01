@@ -824,8 +824,11 @@ function Register-CleanupSchedule {
     $triggerXml = Get-TriggerXml -Frequency $Frequency -Time $Time -WeekDay $WeekDay -MonthDay $MonthDay
     $sid        = ([Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
     $scriptPath = [System.Security.SecurityElement]::Escape($PSCommandPath)
+    # -WindowStyle Hidden e redundante com S4U (a tarefa roda fora da
+    # sessao interativa), mas garante silencio se alguem trocar o
+    # principal para Interactive depois.
     $arguments  = [System.Security.SecurityElement]::Escape(
-        "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Mode Clean -NoPrompt"
+        "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -Mode Clean -NoPrompt"
     )
 
     # StopIfGoingOnBatteries fica false: a limpeza e curta e nao vale
