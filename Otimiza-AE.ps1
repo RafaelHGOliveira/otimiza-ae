@@ -9,6 +9,8 @@
         .\Otimiza-AE.ps1                          menu interativo
         .\Otimiza-AE.ps1 -Mode Clean -NoPrompt    so limpeza, sem perguntas
         .\Otimiza-AE.ps1 -Mode All -RemoveApps    tudo + debloat de apps
+        .\Otimiza-AE.ps1 -Schedule Weekly         agenda limpeza semanal
+        .\Otimiza-AE.ps1 -Schedule Remove         remove o agendamento
 
     Observacao: o arquivo e ASCII puro de proposito. Sem BOM, o PowerShell
     5.1 le .ps1 como ANSI e acentos virariam lixo no console.
@@ -32,7 +34,14 @@ param(
     [string]$Dns,
 
     # Prefere IPv4 sobre IPv6 e desativa Teredo
-    [switch]$PreferIPv4
+    [switch]$PreferIPv4,
+
+    # Cria (ou remove) a tarefa de limpeza automatica e sai
+    [ValidateSet('Daily', 'Weekly', 'Monthly', 'Startup', 'Remove')]
+    [string]$Schedule,
+
+    # Horario da tarefa agendada, formato HH:mm (ignorado em Startup)
+    [string]$ScheduleTime = '12:00'
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
@@ -730,6 +739,269 @@ function Remove-EdgeBrowser {
 }
 
 # ===================================================================
+# AGENDAMENTO
+#
+# Registrado via XML porque New-ScheduledTaskTrigger nao tem opcao
+# mensal - o modulo ScheduledTasks so expoe diario, semanal, logon e
+# boot. Com XML da para usar ScheduleByMonth de verdade e ainda
+# controlar o principal (S4U: roda sem senha e sem exigir login).
+# ===================================================================
+
+$script:TaskName = 'Otimiza AE - Limpeza automatica'
+
+function Get-TriggerXml {
+    param(
+        [string]$Frequency,
+        [datetime]$Time,
+        [string]$WeekDay  = 'Sunday',
+        [int]$MonthDay    = 1
+    )
+
+    # Data de inicio: hoje no horario escolhido. O Agendador ajusta
+    # sozinho para a proxima ocorrencia valida.
+    $start = (Get-Date -Hour $Time.Hour -Minute $Time.Minute -Second 0).ToString('yyyy-MM-ddTHH:mm:ss')
+
+    switch ($Frequency) {
+        'Daily' {
+            @"
+    <CalendarTrigger>
+      <StartBoundary>$start</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+    </CalendarTrigger>
+"@
+        }
+        'Weekly' {
+            @"
+    <CalendarTrigger>
+      <StartBoundary>$start</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByWeek>
+        <DaysOfWeek><$WeekDay /></DaysOfWeek>
+        <WeeksInterval>1</WeeksInterval>
+      </ScheduleByWeek>
+    </CalendarTrigger>
+"@
+        }
+        'Monthly' {
+            $months = @(
+                'January', 'February', 'March', 'April', 'May', 'June',
+                'July', 'August', 'September', 'October', 'November', 'December'
+            ) | ForEach-Object { "          <$_ />" }
+            @"
+    <CalendarTrigger>
+      <StartBoundary>$start</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByMonth>
+        <DaysOfMonth><Day>$MonthDay</Day></DaysOfMonth>
+        <Months>
+$($months -join "`n")
+        </Months>
+      </ScheduleByMonth>
+    </CalendarTrigger>
+"@
+        }
+        'Startup' {
+            # 3 minutos de atraso para nao competir com o resto do boot
+            @"
+    <BootTrigger>
+      <Enabled>true</Enabled>
+      <Delay>PT3M</Delay>
+    </BootTrigger>
+"@
+        }
+    }
+}
+
+function Register-CleanupSchedule {
+    param(
+        [string]$Frequency,
+        [datetime]$Time,
+        [string]$WeekDay = 'Sunday',
+        [int]$MonthDay   = 1
+    )
+
+    $triggerXml = Get-TriggerXml -Frequency $Frequency -Time $Time -WeekDay $WeekDay -MonthDay $MonthDay
+    $sid        = ([Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
+    $scriptPath = [System.Security.SecurityElement]::Escape($PSCommandPath)
+    $arguments  = [System.Security.SecurityElement]::Escape(
+        "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Mode Clean -NoPrompt"
+    )
+
+    # StopIfGoingOnBatteries fica false: a limpeza e curta e nao vale
+    # abortar no meio, mas nao iniciamos na bateria de proposito.
+    $xml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Limpeza automatica de temporarios e caches (Otimiza AE)</Description>
+    <URI>\$($script:TaskName)</URI>
+  </RegistrationInfo>
+  <Triggers>
+$triggerXml
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>$sid</UserId>
+      <LogonType>S4U</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT2H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>$arguments</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"@
+
+    try {
+        Register-ScheduledTask -TaskName $script:TaskName -Xml $xml -Force -ErrorAction Stop | Out-Null
+    } catch {
+        Write-Host ''
+        Write-Host "  Falha ao criar a tarefa: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Log "[Agendamento] FALHA: $($_.Exception.Message)"
+        return $false
+    }
+
+    $quando = switch ($Frequency) {
+        'Daily'   { "todo dia as $($Time.ToString('HH:mm'))" }
+        'Weekly'  { "toda semana ($WeekDay) as $($Time.ToString('HH:mm'))" }
+        'Monthly' { "todo dia $MonthDay do mes as $($Time.ToString('HH:mm'))" }
+        'Startup' { '3 minutos apos ligar o PC' }
+    }
+
+    Write-Host ''
+    Write-Host "  Agendamento criado: $quando" -ForegroundColor Green
+    Write-Host '  Roda so a LIMPEZA, sem janelas nem perguntas.' -ForegroundColor Gray
+    Write-Host '  Nao inicia com o notebook na bateria.' -ForegroundColor Gray
+    Write-Host ''
+    Write-Host '  IMPORTANTE: a tarefa aponta para este arquivo em' -ForegroundColor DarkYellow
+    Write-Host "  $PSCommandPath" -ForegroundColor DarkYellow
+    Write-Host '  Se voce mover a pasta, recrie o agendamento.' -ForegroundColor DarkYellow
+    Write-Log "[Agendamento] Criado: $quando"
+    return $true
+}
+
+function Unregister-CleanupSchedule {
+    $task = Get-ScheduledTask -TaskName $script:TaskName -ErrorAction SilentlyContinue
+    if (-not $task) {
+        Write-Host ''
+        Write-Host '  Nao existe agendamento para remover.' -ForegroundColor Gray
+        return
+    }
+    Unregister-ScheduledTask -TaskName $script:TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Write-Host ''
+    Write-Host '  Agendamento removido.' -ForegroundColor Green
+    Write-Log '[Agendamento] Removido'
+}
+
+function Show-ScheduleStatus {
+    $task = Get-ScheduledTask -TaskName $script:TaskName -ErrorAction SilentlyContinue
+    if (-not $task) { return }
+
+    $info = Get-ScheduledTaskInfo -TaskName $script:TaskName -ErrorAction SilentlyContinue
+    $next = if ($info -and $info.NextRunTime) { $info.NextRunTime.ToString('dd/MM/yyyy HH:mm') } else { 'ao ligar o PC' }
+    Write-Host "   Limpeza automatica: ATIVA (proxima: $next)" -ForegroundColor Green
+}
+
+function Invoke-ScheduleMenu {
+    Write-Title 'AGENDAR LIMPEZA AUTOMATICA'
+
+    $existing = Get-ScheduledTask -TaskName $script:TaskName -ErrorAction SilentlyContinue
+    if ($existing) {
+        Write-Host '  Ja existe um agendamento ativo. Criar um novo substitui o atual.' -ForegroundColor Gray
+    }
+
+    Write-Host ''
+    Write-Host '   [1] Diario' -ForegroundColor White
+    Write-Host '   [2] Semanal' -ForegroundColor White
+    Write-Host '   [3] Mensal' -ForegroundColor White
+    Write-Host '   [4] Sempre que ligar o PC' -ForegroundColor White
+    Write-Host '   [5] Remover o agendamento' -ForegroundColor White
+    Write-Host '   [6] Voltar' -ForegroundColor White
+    Write-Host ''
+
+    $map = @{ '1' = 'Daily'; '2' = 'Weekly'; '3' = 'Monthly'; '4' = 'Startup'; '5' = 'Remove'; '6' = 'Back' }
+    $frequency = $null
+    while (-not $frequency) {
+        $answer = (Read-Host '   Escolha [1-6]').Trim()
+        $frequency = $map[$answer]
+        if (-not $frequency) { Write-Host '   Opcao invalida.' -ForegroundColor DarkGray }
+    }
+
+    if ($frequency -eq 'Back')   { return }
+    if ($frequency -eq 'Remove') { Unregister-CleanupSchedule; return }
+
+    # --- Horario (nao se aplica a Startup) ----------------------------
+    $time = [datetime]'12:00'
+    if ($frequency -ne 'Startup') {
+        while ($true) {
+            $answer = (Read-Host '   Horario no formato HH:mm (ENTER para 12:00)').Trim()
+            if ($answer -eq '') { break }
+            $parsed = [datetime]::MinValue
+            if ([datetime]::TryParseExact($answer, 'HH:mm', $null, 'None', [ref]$parsed)) {
+                $time = $parsed
+                break
+            }
+            Write-Host '   Horario invalido. Exemplo: 14:30' -ForegroundColor DarkGray
+        }
+    }
+
+    # --- Dia da semana ------------------------------------------------
+    $weekDay = 'Sunday'
+    if ($frequency -eq 'Weekly') {
+        $days = @{
+            '1' = @('Monday', 'segunda'); '2' = @('Tuesday', 'terca'); '3' = @('Wednesday', 'quarta')
+            '4' = @('Thursday', 'quinta'); '5' = @('Friday', 'sexta'); '6' = @('Saturday', 'sabado')
+            '7' = @('Sunday', 'domingo')
+        }
+        Write-Host '   1) segunda  2) terca  3) quarta  4) quinta  5) sexta  6) sabado  7) domingo' -ForegroundColor Gray
+        while ($true) {
+            $answer = (Read-Host '   Dia da semana (ENTER para domingo)').Trim()
+            if ($answer -eq '') { break }
+            if ($days.ContainsKey($answer)) { $weekDay = $days[$answer][0]; break }
+            Write-Host '   Opcao invalida.' -ForegroundColor DarkGray
+        }
+    }
+
+    # --- Dia do mes ---------------------------------------------------
+    # Limitado a 28 para nao pular fevereiro.
+    $monthDay = 1
+    if ($frequency -eq 'Monthly') {
+        while ($true) {
+            $answer = (Read-Host '   Dia do mes, 1 a 28 (ENTER para 1)').Trim()
+            if ($answer -eq '') { break }
+            $n = 0
+            if ([int]::TryParse($answer, [ref]$n) -and $n -ge 1 -and $n -le 28) { $monthDay = $n; break }
+            Write-Host '   Informe um numero entre 1 e 28.' -ForegroundColor DarkGray
+        }
+    }
+
+    Register-CleanupSchedule -Frequency $frequency -Time $time -WeekDay $weekDay -MonthDay $monthDay | Out-Null
+}
+
+# ===================================================================
 # Orquestracao
 # ===================================================================
 
@@ -776,10 +1048,12 @@ function Show-Menu {
     Write-Host '   [1] Somente LIMPEZA      - temporarios e caches' -ForegroundColor White
     Write-Host '   [2] LIMPEZA + OTIMIZACOES - tudo, recomendado' -ForegroundColor White
     Write-Host '   [3] Somente OTIMIZACOES   - telemetria, servicos, rede, debloat' -ForegroundColor White
+    Write-Host '   [4] AGENDAR limpeza automatica' -ForegroundColor White
+    Write-Host '   [5] Sair' -ForegroundColor White
     Write-Host ''
-    $map = @{ '1' = 'Clean'; '2' = 'All'; '3' = 'Tweaks' }
+    $map = @{ '1' = 'Clean'; '2' = 'All'; '3' = 'Tweaks'; '4' = 'Schedule'; '5' = 'Exit' }
     while ($true) {
-        $answer = (Read-Host '   Escolha uma opcao [1/2/3]').Trim()
+        $answer = (Read-Host '   Escolha uma opcao [1-5]').Trim()
         if ($map.ContainsKey($answer)) { return $map[$answer] }
         Write-Host '   Opcao invalida.' -ForegroundColor DarkGray
     }
@@ -826,15 +1100,45 @@ $machine = if (Test-Laptop) {
 } else { 'Desktop' }
 Write-Host "   Maquina detectada: $machine" -ForegroundColor Gray
 Write-Log "Maquina detectada: $machine"
+Show-ScheduleStatus
 
-if (-not $Mode) {
-    if ($NoPrompt) { $Mode = 'Clean' } else { $Mode = Show-Menu }
+# --- Modo agendamento: cria/remove a tarefa e sai ------------------
+if ($Schedule) {
+    if ($Schedule -eq 'Remove') {
+        Unregister-CleanupSchedule
+    } else {
+        $parsed = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact($ScheduleTime, 'HH:mm', $null, 'None', [ref]$parsed)) {
+            Write-Host ''
+            Write-Host "  -ScheduleTime invalido: '$ScheduleTime'. Use HH:mm, por exemplo 14:30." -ForegroundColor Red
+            exit 1
+        }
+        Register-CleanupSchedule -Frequency $Schedule -Time $parsed | Out-Null
+    }
+    if (-not $NoPrompt) { Read-Host 'Pressione ENTER para sair' }
+    exit
+}
+
+# Variavel separada de $Mode: o ValidateSet do parametro rejeitaria
+# 'Schedule' e 'Exit', que so existem no menu.
+$action = $Mode
+if (-not $action) {
+    if ($NoPrompt) { $action = 'Clean' } else { $action = Show-Menu }
+}
+
+if ($action -eq 'Exit') { exit }
+
+if ($action -eq 'Schedule') {
+    Invoke-ScheduleMenu
+    Write-Host ''
+    Read-Host 'Pressione ENTER para sair'
+    exit
 }
 
 Start-SpaceMeasure
 
-if ($Mode -in @('Clean', 'All'))  { Invoke-Cleanup }
-if ($Mode -in @('Tweaks', 'All')) { Invoke-Tweaks }
+if ($action -in @('Clean', 'All'))  { Invoke-Cleanup }
+if ($action -in @('Tweaks', 'All')) { Invoke-Tweaks }
 
 $freed = [math]::Round(((Get-FreeSpace) - $script:StartFree) / 1MB)
 
@@ -845,10 +1149,10 @@ Write-Log ("Concluido em {0}" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'))
 Write-Host ''
 Write-Host '===================================================' -ForegroundColor DarkGreen
 Write-Host '   CONCLUIDO!' -ForegroundColor Green
-if ($Mode -ne 'Tweaks') {
+if ($action -ne 'Tweaks') {
     Write-Host ("   Espaco total liberado no C: {0} MB" -f $freed) -ForegroundColor Green
 }
-if ($Mode -ne 'Clean') {
+if ($action -ne 'Clean') {
     Write-Host '   Algumas otimizacoes so valem 100% apos REINICIAR.' -ForegroundColor Yellow
 }
 Write-Host "   Detalhes por etapa em: $($script:LogPath)" -ForegroundColor Gray
